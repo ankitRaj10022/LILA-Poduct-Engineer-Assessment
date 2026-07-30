@@ -1,13 +1,3 @@
-/**
- * Generate synthetic telemetry for the LILA BLACK Player Journey Visualizer.
- *
- * Creates realistic player journeys with movement, combat, loot, and storm
- * events. Output matches the schema expected by lila-player-journey/public/data.json.
- *
- * Usage (from repo root):
- *   node generate_realistic_data.js
- */
-
 const fs = require('fs');
 const path = require('path');
 
