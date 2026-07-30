@@ -1,0 +1,20 @@
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Logs and local env
+*.log
+*.local
+
+# Assignment/source documents and binary tools
+*.pdf
+duckdb.exe
+duckdb.zip
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
