@@ -1,3 +1,10 @@
+-- Bulk export: all Parquet telemetry → lila-player-journey/public/data.json
+-- Requires DuckDB. Run from repo root:
+--   duckdb -c ".read convert.sql"
+--
+-- Decodes events, detects bots (LENGTH(user_id) < 10), and projects world
+-- coordinates to 1024×1024 minimap pixels per map calibration table.
+
 COPY (
   SELECT 
     user_id,

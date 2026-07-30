@@ -1,5 +1,7 @@
 # Telemetry Insights
 
+> Full project documentation: [../README.md](../README.md)
+
 These observations come from the bundled `public/data.json` fixture used by the visualizer: 2,260 events across `match-1`, `match-2`, and `match-3`.
 
 ## 1. Early deaths dominate every available match

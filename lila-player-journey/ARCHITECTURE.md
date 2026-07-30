@@ -1,5 +1,7 @@
 # Architecture
 
+> Full project documentation: [../README.md](../README.md)
+
 ## What I Built
 
 This is a static React + TypeScript + Vite application for replaying LILA BLACK telemetry on calibrated minimap images. I chose a static frontend because level designers need a shareable tool that opens quickly, works without credentials, and does not require a running backend during review. Leaflet provides pan/zoom and image-coordinate rendering through `CRS.Simple`; React owns the product state for map/date/match filters, playback, heatmap settings, and layer toggles.

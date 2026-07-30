@@ -1,78 +1,110 @@
-import pyarrow.parquet as pq
-import pandas as pd
-import os
-import json
+"""
+Convert a small Parquet subset into browser-ready JSON for the visualizer.
 
-def process_file(filepath):
+Reads the first N files from player_data/player_data/February_10/, decodes
+byte-encoded event fields, detects bots, projects world coordinates onto
+1024×1024 minimap pixels, and writes lila-player-journey/public/data.json.
+
+Usage:
+    pip install -r requirements.txt
+    python process_subset.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pandas as pd
+import pyarrow.parquet as pq
+
+# Map-specific world → UV calibration (see README.md § Coordinate System)
+MAP_CONFIGS: dict[str, dict[str, float]] = {
+    "AmbroseValley": {"scale": 900, "origin_x": -370, "origin_z": -473},
+    "GrandRift": {"scale": 581, "origin_x": -290, "origin_z": -290},
+    "Lockdown": {"scale": 1000, "origin_x": -500, "origin_z": -500},
+}
+
+MINIMAP_SIZE = 1024
+SOURCE_FOLDER = Path("player_data/player_data/February_10")
+OUTPUT_PATH = Path("lila-player-journey/public/data.json")
+FILE_LIMIT = 10
+
+
+def decode_event(value: object) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    return str(value)
+
+
+def is_bot(user_id: object) -> bool:
+    return len(str(user_id)) < 10
+
+
+def world_to_pixels(x: float, z: float, map_id: str) -> tuple[float, float]:
+    config = MAP_CONFIGS.get(map_id)
+    if config is None:
+        return 0.0, 0.0
+
+    u = (x - config["origin_x"]) / config["scale"]
+    v = (z - config["origin_z"]) / config["scale"]
+    pixel_x = u * MINIMAP_SIZE
+    pixel_y = (1 - v) * MINIMAP_SIZE
+    return pixel_x, pixel_y
+
+
+def clamp_pixel(value: float) -> float:
+    return max(0.0, min(MINIMAP_SIZE, value))
+
+
+def process_file(filepath: Path) -> pd.DataFrame | None:
     try:
-        table = pq.read_table(filepath)
-        df = table.to_pandas()
-        
-        # Decode event column
-        df['event'] = df['event'].apply(lambda x: x.decode('utf-8') if isinstance(x, bytes) else x)
-        
-        # Add is_bot column (UUID is human, numeric is bot)
-        df['is_bot'] = df['user_id'].apply(lambda x: len(str(x)) < 10)
-        
+        df = pq.read_table(filepath).to_pandas()
+        df["event"] = df["event"].apply(decode_event)
+        df["is_bot"] = df["user_id"].apply(is_bot)
         return df
-    except Exception as e:
-        print(f"Error processing {filepath}: {e}")
+    except Exception as exc:
+        print(f"Error processing {filepath}: {exc}")
         return None
 
-def process_subset():
-    folder = "player_data/player_data/February_10"
-    files = os.listdir(folder)[:10] # Process just 10 files for test UI
-    
-    frames = []
-    for f in files:
-        df = process_file(os.path.join(folder, f))
-        if df is not None:
-            frames.append(df)
-            
-    if not frames:
-        print("No data processed")
+
+def process_subset() -> None:
+    if not SOURCE_FOLDER.is_dir():
+        print(f"Source folder not found: {SOURCE_FOLDER}")
         return
-        
-    combined_df = pd.concat(frames, ignore_index=True)
-    
-    # Calculate pixel_x and pixel_y
-    map_configs = {
-        'AmbroseValley': {'scale': 900, 'origin_x': -370, 'origin_z': -473},
-        'GrandRift': {'scale': 581, 'origin_x': -290, 'origin_z': -290},
-        'Lockdown': {'scale': 1000, 'origin_x': -500, 'origin_z': -500}
-    }
-    
-    def calc_pixels(row):
-        map_id = row['map_id']
-        if map_id not in map_configs:
-            return pd.Series({'pixel_x': 0, 'pixel_y': 0})
-        
-        config = map_configs[map_id]
-        # u = (x - origin_x) / scale
-        u = (row['x'] - config['origin_x']) / config['scale']
-        # v = (z - origin_z) / scale
-        v = (row['z'] - config['origin_z']) / config['scale']
-        
-        pixel_x = u * 1024
-        pixel_y = (1 - v) * 1024
-        
-        return pd.Series({'pixel_x': pixel_x, 'pixel_y': pixel_y})
-        
-    combined_df[['pixel_x', 'pixel_y']] = combined_df.apply(calc_pixels, axis=1)
-    
-    # Convert timestamps to string to avoid JSON issues
-    combined_df['ts'] = combined_df['ts'].astype(str)
-    
-    # Keep it small for the test UI
-    records = combined_df.to_dict(orient='records')
-    
-    output_path = "lila-player-journey/public/data.json"
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    
-    with open(output_path, 'w') as f:
-        json.dump(records, f)
-        
-    print(f"Exported {len(records)} events to {output_path}")
+
+    files = sorted(SOURCE_FOLDER.iterdir())[:FILE_LIMIT]
+    frames: list[pd.DataFrame] = []
+
+    for filepath in files:
+        if filepath.is_file():
+            df = process_file(filepath)
+            if df is not None:
+                frames.append(df)
+
+    if not frames:
+        print("No data processed.")
+        return
+
+    combined = pd.concat(frames, ignore_index=True)
+    pixels = combined.apply(
+        lambda row: world_to_pixels(row["x"], row["z"], row["map_id"]),
+        axis=1,
+        result_type="expand",
+    )
+    combined["pixel_x"] = pixels[0].apply(clamp_pixel)
+    combined["pixel_y"] = pixels[1].apply(clamp_pixel)
+    combined["ts"] = combined["ts"].astype(str)
+
+    records = combined.to_dict(orient="records")
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    with OUTPUT_PATH.open("w", encoding="utf-8") as handle:
+        json.dump(records, handle)
+
+    print(f"Exported {len(records)} events to {OUTPUT_PATH}")
+
 
 if __name__ == "__main__":
     process_subset()

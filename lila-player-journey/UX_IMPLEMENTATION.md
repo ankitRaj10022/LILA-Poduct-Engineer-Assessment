@@ -1,5 +1,7 @@
 # UX Implementation Guide
 
+> Full project documentation: [../README.md](../README.md)
+
 ## Design Philosophy
 The LILA Analytics Tool was designed specifically for **Level Designers**, not Data Scientists. 
 Level Designers need spatial awareness, temporal flow, and immediate visual feedback on player deaths, kills, and movement without having to write SQL or configure complex dashboards.
