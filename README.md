@@ -305,7 +305,7 @@ Sidebar: active humans, active bots, kills, deaths.
 HUD overlay: storm deaths, loot pickups, visible markers, heatmap points.
 
 ### Empty states
-
+E
 When a map/date/match combination has no telemetry (e.g. Lockdown in the current bundle), the UI shows a clear overlay instead of a blank map.
 
 ---

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CircleMarker, ImageOverlay, MapContainer, Popup } from 'react-leaflet';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CircleMarker, ImageOverlay, MapContainer, Popup, Polyline, Marker, Tooltip } from 'react-leaflet';
 import L, { type LatLngBoundsExpression } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   Activity,
+  Bot,
   Box,
   CalendarDays,
+  CloudLightning,
   Crosshair,
   Flame,
   Gauge,
@@ -16,6 +19,7 @@ import {
   Play,
   Radar,
   Skull,
+  User,
   Users,
   Zap,
 } from 'lucide-react';
@@ -91,7 +95,7 @@ const EVENT_COLORS: Record<EventType, string> = {
   BotPosition: '#fbbf24',
 };
 
-const PLAYBACK_SPEEDS = [0.5, 1, 2, 5, 10] as const;
+const PLAYBACK_SPEEDS = [1, 5, 10, 30, 60] as const;
 const MAP_IDS = Object.keys(MAP_CONFIGS) as MapId[];
 
 const normalizeEvent = (event: string): EventType => {
@@ -119,6 +123,68 @@ const isPositionEvent = (event: TelemetryEvent) => event.event.includes('Positio
 
 const isLootEvent = (event: TelemetryEvent) => event.event === 'Loot';
 
+const TACTICAL_COLORS = {
+  player: '#06b6d4',
+  bot: '#f59e0b',
+  kill: '#10b981',
+  death: '#ef4444',
+  storm: '#d946ef',
+  loot: '#eab308',
+};
+
+const getPlayerColor = (userId: string, isBot: boolean) => {
+  return isBot ? TACTICAL_COLORS.bot : TACTICAL_COLORS.player;
+};
+
+const createIcon = (IconComponent: React.ElementType, color: string, size: number) => {
+  const html = renderToStaticMarkup(
+    <div style={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: `${size}px`,
+      height: `${size}px`,
+      backgroundColor: 'rgba(9, 9, 11, 0.85)',
+      border: `1.5px solid ${color}`,
+      borderRadius: '6px',
+      color: color,
+      boxShadow: `0 0 10px ${color}40`,
+      transform: 'rotate(45deg)',
+    }}>
+      <div style={{ transform: 'rotate(-45deg)', display: 'flex' }}>
+        <IconComponent size={size * 0.55} strokeWidth={2.5} />
+      </div>
+    </div>
+  );
+  return L.divIcon({
+    html,
+    className: 'bg-transparent border-none',
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -size / 2],
+  });
+};
+
+let ICONS: Record<string, L.DivIcon> | null = null;
+
+const getIcon = (type: string, isBot: boolean): L.DivIcon => {
+  if (!ICONS) {
+    ICONS = {
+      player: createIcon(User, TACTICAL_COLORS.player, 22),
+      bot: createIcon(Bot, TACTICAL_COLORS.bot, 22),
+      kill: createIcon(Crosshair, TACTICAL_COLORS.kill, 26),
+      death: createIcon(Skull, TACTICAL_COLORS.death, 26),
+      storm: createIcon(CloudLightning, TACTICAL_COLORS.storm, 26),
+      loot: createIcon(Box, TACTICAL_COLORS.loot, 20),
+    };
+  }
+  if (type === 'Kill' || type === 'BotKill') return ICONS.kill;
+  if (type === 'Killed' || type === 'BotKilled') return ICONS.death;
+  if (type === 'KilledByStorm') return ICONS.storm;
+  if (type === 'Loot') return ICONS.loot;
+  return isBot ? ICONS.bot : ICONS.player;
+};
+
 const formatClock = (timestamp: number) => {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '00:00:00';
   return new Date(timestamp).toISOString().slice(11, 19);
@@ -134,6 +200,24 @@ const formatDuration = (milliseconds: number) => {
   return `${minutes}:${seconds}`;
 };
 
+function catmullRomSpline(points: [number, number][], segments = 10): [number, number][] {
+  if (points.length < 3) return points;
+  const result: [number, number][] = [];
+  const p = [points[0], ...points, points[points.length - 1]];
+
+  for (let i = 1; i < p.length - 2; i++) {
+    const p0 = p[i - 1], p1 = p[i], p2 = p[i + 1], p3 = p[i + 2];
+    for (let t = 0; t < segments; t++) {
+      const t1 = t / segments, t2 = t1 * t1, t3 = t2 * t1;
+      const x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t1 + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+      const y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t1 + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      result.push([x, y]);
+    }
+  }
+  result.push(points[points.length - 1]);
+  return result;
+}
+
 function App() {
   const [data, setData] = useState<TelemetryEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -143,7 +227,7 @@ function App() {
   const [selectedMatch, setSelectedMatch] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [playbackSpeed, setPlaybackSpeed] = useState<(typeof PLAYBACK_SPEEDS)[number]>(2);
+  const [playbackSpeed, setPlaybackSpeed] = useState<(typeof PLAYBACK_SPEEDS)[number]>(10);
   const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>('traffic');
   const [heatRadius, setHeatRadius] = useState(28);
   const [filters, setFilters] = useState<Record<FilterKey, boolean>>({
@@ -260,7 +344,7 @@ function App() {
     if (!isPlaying) return undefined;
 
     let lastFrameTime = performance.now();
-    const basePlaybackRate = timeExtents.duration / 30000;
+    const basePlaybackRate = 1; // 1x = actual real-time
 
     const update = (frameTime: number) => {
       const delta = frameTime - lastFrameTime;
@@ -314,16 +398,94 @@ function App() {
     });
   }, [elapsedData, filters.bots, heatmapMode]);
 
+  const playerPaths = useMemo(() => {
+    if (!filters.positions) return [];
+
+    const paths = new Map<string, { points: [number, number][], isBot: boolean, color: string }>();
+    
+    for (const event of elapsedData) {
+      if (!isPositionEvent(event)) continue;
+      if (!filters.bots && event.is_bot) continue;
+
+      const point = toLeafletPoint(event);
+      let userPath = paths.get(event.user_id);
+      if (!userPath) {
+        userPath = { 
+          points: [], 
+          isBot: event.is_bot, 
+          color: getPlayerColor(event.user_id, event.is_bot) 
+        };
+        paths.set(event.user_id, userPath);
+      }
+      userPath.points.push(point);
+    }
+    
+    return Array.from(paths.entries()).map(([id, path]) => [
+      id,
+      { ...path, points: catmullRomSpline(path.points, 8) }
+    ] as const);
+  }, [elapsedData, filters.bots, filters.positions]);
+
+  const combatLinks = useMemo(() => {
+    const recentCombat = elapsedData.filter(e => {
+      if (!filters.kills && isKillEvent(e)) return false;
+      if (!filters.deaths && isDeathEvent(e)) return false;
+      const isCombat = isKillEvent(e) || (isDeathEvent(e) && e.event !== 'KilledByStorm');
+      if (!isCombat) return false;
+      
+      const age = currentTime - eventTimestamp(e);
+      return age >= 0 && age < 4000; 
+    });
+
+    const links = [];
+    for (let i = 0; i < recentCombat.length; i++) {
+      for (let j = i + 1; j < recentCombat.length; j++) {
+        const e1 = recentCombat[i];
+        const e2 = recentCombat[j];
+        
+        if (e1.user_id === e2.user_id) continue;
+
+        const dx = e1.pixel_x - e2.pixel_x;
+        const dy = e1.pixel_y - e2.pixel_y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        
+        // Connect combat events that happen within realistic gunfight range (e.g. 90px)
+        if (dist < 90) {
+          links.push({
+            id: `fight-${e1.user_id}-${e2.user_id}-${e1.ts}-${e2.ts}`,
+            p1: toLeafletPoint(e1),
+            p2: toLeafletPoint(e2),
+            age: Math.min(currentTime - eventTimestamp(e1), currentTime - eventTimestamp(e2)),
+            e1,
+            e2
+          });
+        }
+      }
+    }
+    return links;
+  }, [elapsedData, currentTime, filters.kills, filters.deaths]);
+
   const liveCounters = useMemo(() => {
-    const latestByUser = new Map<string, TelemetryEvent>();
-    for (const event of elapsedData) latestByUser.set(event.user_id, event);
+    const allUsersInMatch = new Map<string, boolean>();
+    for (const event of matchData) {
+      allUsersInMatch.set(event.user_id, event.is_bot);
+    }
+
+    const deadUsers = new Set<string>();
+    for (const event of elapsedData) {
+      if (isDeathEvent(event)) {
+        deadUsers.add(event.user_id);
+      }
+    }
 
     let activeHumans = 0;
     let activeBots = 0;
-    for (const event of latestByUser.values()) {
-      if (isDeathEvent(event)) continue;
-      if (event.is_bot) activeBots += 1;
-      else activeHumans += 1;
+    
+    for (const [userId, isBot] of allUsersInMatch.entries()) {
+      if (!deadUsers.has(userId)) {
+        if (isBot) activeBots += 1;
+        else activeHumans += 1;
+      }
     }
 
     return {
@@ -522,6 +684,28 @@ function App() {
           <HudMetric label="Heat pts" value={heatmapEvents.length} tone="text-orange-200" />
         </div>
 
+        <div className="pointer-events-none absolute right-6 top-6 z-1000 flex flex-col items-end gap-2">
+          {combatLinks.slice(0, 5).map(link => {
+            const opacity = Math.max(0, 1 - link.age / 4000);
+            if (opacity <= 0) return null;
+            return (
+              <div 
+                key={`kf-${link.id}`} 
+                className="flex items-center gap-2 rounded bg-[#09090b]/80 px-3 py-1.5 backdrop-blur-md border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.5)]"
+                style={{ opacity, transform: `translateX(${(1 - opacity) * 10}px)` }}
+              >
+                <span className={`font-mono text-[11px] font-bold ${link.e1.is_bot ? 'text-amber-400' : 'text-cyan-400'}`}>
+                  {link.e1.user_id.slice(0, 10)}
+                </span>
+                <Crosshair size={13} className="text-red-500 mx-0.5" />
+                <span className={`font-mono text-[11px] font-bold ${link.e2.is_bot ? 'text-amber-400' : 'text-cyan-400'}`}>
+                  {link.e2.user_id.slice(0, 10)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
         <MapContainer
           center={[512, 512]}
           zoom={0}
@@ -536,6 +720,35 @@ function App() {
             bounds={MAP_CONFIGS[selectedMap].bounds}
             opacity={0.76}
           />
+
+          {playerPaths.map(([userId, path]) => (
+            <Polyline
+              key={`path-${selectedMatch}-${userId}`}
+              positions={path.points}
+              pathOptions={{
+                color: path.color,
+                weight: path.isBot ? 1.5 : 2.5,
+                opacity: 0.4,
+                dashArray: path.isBot ? '4 6' : undefined,
+              }}
+              interactive={false}
+            />
+          ))}
+
+          {combatLinks.map(link => (
+            <Polyline
+              key={link.id}
+              positions={[link.p1, link.p2]}
+              pathOptions={{
+                color: '#ef4444',
+                weight: 2,
+                opacity: Math.max(0, 1 - link.age / 4000),
+                dashArray: '4 8',
+                className: 'tracer-line'
+              }}
+              interactive={false}
+            />
+          ))}
 
           {heatmapEvents.map((event, index) => {
             const point = toLeafletPoint(event);
@@ -567,25 +780,44 @@ function App() {
           {visibleEvents.map((event, index) => {
             const age = currentTime - eventTimestamp(event);
             const point = toLeafletPoint(event);
-            const color = EVENT_COLORS[event.event];
             const position = isPositionEvent(event);
             const opacity = position ? Math.max(0.12, 1 - age / 10000) : 0.95;
-            const radius = position ? (event.is_bot ? 2 : 2.5) : isLootEvent(event) ? 5 : 6;
+            const icon = getIcon(event.event, event.is_bot);
+            const color = icon === ICONS?.bot ? TACTICAL_COLORS.bot : 
+                          icon === ICONS?.player ? TACTICAL_COLORS.player :
+                          icon === ICONS?.kill ? TACTICAL_COLORS.kill :
+                          icon === ICONS?.death ? TACTICAL_COLORS.death :
+                          icon === ICONS?.storm ? TACTICAL_COLORS.storm : TACTICAL_COLORS.loot;
+                          
+            let hoverText = '';
+            if (isLootEvent(event)) {
+              hoverText = `${event.user_id.slice(0, 8)} looted`;
+            } else if (isKillEvent(event) || isDeathEvent(event)) {
+              if (event.event === 'KilledByStorm') {
+                hoverText = `${event.user_id.slice(0, 8)} died to Storm`;
+              } else {
+                const fight = combatLinks.find(link => link.e1.user_id === event.user_id || link.e2.user_id === event.user_id);
+                if (fight) {
+                  const other = fight.e1.user_id === event.user_id ? fight.e2.user_id : fight.e1.user_id;
+                  hoverText = `Fight btw ${event.user_id.slice(0, 8)} & ${other.slice(0, 8)}`;
+                } else {
+                  hoverText = `${event.user_id.slice(0, 8)} ${isKillEvent(event) ? 'got a kill' : 'was killed'}`;
+                }
+              }
+            } else {
+              hoverText = `${event.user_id.slice(0, 8)} moving`;
+            }
 
             return (
-              <CircleMarker
+              <Marker
                 key={`${event.match_id}-${event.user_id}-${event.ts}-${index}`}
-                center={point}
-                radius={radius}
-                pathOptions={{
-                  color,
-                  dashArray: event.is_bot && position ? '4 5' : undefined,
-                  fillColor: color,
-                  fillOpacity: position ? opacity * 0.65 : 0.9,
-                  opacity,
-                  weight: position ? 1 : event.event === 'KilledByStorm' ? 3 : 2,
-                }}
+                position={point}
+                icon={icon}
+                opacity={opacity}
               >
+                <Tooltip direction="top" offset={[0, -10]} opacity={0.8}>
+                  <span className="font-mono text-xs font-bold">{hoverText}</span>
+                </Tooltip>
                 <Popup>
                   <div className="min-w-44 p-1">
                     <div className="mb-2 flex items-center gap-2">
@@ -604,7 +836,7 @@ function App() {
                     </div>
                   </div>
                 </Popup>
-              </CircleMarker>
+              </Marker>
             );
           })}
         </MapContainer>
@@ -629,10 +861,27 @@ function App() {
 
               <div
                 className="relative h-3 w-full cursor-pointer overflow-hidden rounded-full bg-white/10"
-                onClick={(event) => {
-                  const bounds = event.currentTarget.getBoundingClientRect();
-                  const percent = Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width));
-                  setCurrentTime(timeExtents.min + percent * timeExtents.duration);
+                onPointerDown={(event) => {
+                  const target = event.currentTarget;
+                  target.setPointerCapture(event.pointerId);
+                  
+                  const updateTime = (clientX: number) => {
+                    const bounds = target.getBoundingClientRect();
+                    const percent = Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width));
+                    setCurrentTime(timeExtents.min + percent * timeExtents.duration);
+                  };
+                  
+                  updateTime(event.clientX);
+                  
+                  const onMove = (e: PointerEvent) => updateTime(e.clientX);
+                  const onUp = (e: PointerEvent) => {
+                    target.releasePointerCapture(event.pointerId);
+                    target.removeEventListener('pointermove', onMove);
+                    target.removeEventListener('pointerup', onUp);
+                  };
+                  
+                  target.addEventListener('pointermove', onMove);
+                  target.addEventListener('pointerup', onUp);
                 }}
               >
                 <div

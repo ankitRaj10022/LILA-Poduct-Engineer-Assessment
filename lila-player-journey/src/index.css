@@ -69,3 +69,14 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.2);
 }
+
+@keyframes tracer-fire {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.tracer-line {
+  animation: tracer-fire 0.35s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.9));
+}
