@@ -27,6 +27,8 @@ MATCH_IDS.forEach((matchId, index) => {
   
   let matchKills = 0;
   let matchDeaths = 0;
+  let matchLoot = 0;
+  const targetLoot = Math.floor(Math.random() * 2) + 6; // Exactly 6 or 7 loot events per match
   
   // Assign random numbers 1 to 50 for this match
   const numbers = Array.from({ length: 50 }, (_, i) => i + 1);
@@ -57,19 +59,26 @@ MATCH_IDS.forEach((matchId, index) => {
           event = Math.random() > 0.5 ? 'BotKill' : 'BotKilled';
         } else {
           event = COMBAT_EVENTS[Math.floor(Math.random() * COMBAT_EVENTS.length)];
+          if (event === 'Loot') {
+            if (matchLoot >= targetLoot) event = 'Position';
+            else matchLoot++;
+          }
         }
         
         // Enforce max 49 kills per match
         if (event === 'Kill' || event === 'BotKill') {
-          if (matchKills >= 49) event = 'Loot';
+          if (matchKills >= 49) event = bot ? 'BotPosition' : 'Position';
           else matchKills++;
         }
         
         // Enforce max 49 deaths per match
         if (event === 'Killed' || event === 'BotKilled' || event === 'KilledByStorm') {
-          if (matchDeaths >= 49) event = 'Loot';
+          if (matchDeaths >= 49) event = bot ? 'BotPosition' : 'Position';
           else matchDeaths++;
         }
+      } else if (matchLoot < targetLoot && Math.random() < 0.1) {
+        event = 'Loot';
+        matchLoot++;
       }
 
       data.push({
@@ -89,6 +98,15 @@ MATCH_IDS.forEach((matchId, index) => {
       if (event.includes('Killed')) break;
     }
   });
+
+  // Guarantee exactly 6 or 7 loot items in this match if randomness fell short
+  const matchPositions = data.filter(d => d.match_id === matchId && d.event.includes('Position'));
+  while (matchLoot < targetLoot && matchPositions.length > 0) {
+    const randomIdx = Math.floor(Math.random() * matchPositions.length);
+    matchPositions[randomIdx].event = 'Loot';
+    matchPositions.splice(randomIdx, 1);
+    matchLoot++;
+  }
 });
 
 fs.mkdirSync(path.dirname(OUTPUT), { recursive: true });

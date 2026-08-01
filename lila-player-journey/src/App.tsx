@@ -132,16 +132,13 @@ const TACTICAL_COLORS = {
   loot: '#eab308',
 };
 
-const getPlayerColor = (userId: string, isBot: boolean) => {
+const getPlayerColor = (_userId: string, isBot: boolean) => {
   return isBot ? TACTICAL_COLORS.bot : TACTICAL_COLORS.player;
 };
 
-const createIcon = (IconComponent: React.ElementType, color: string, size: number) => {
+const createIcon = (IconComponent: React.ElementType, color: string, size: number, customClass = '') => {
   const html = renderToStaticMarkup(
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
+    <div className={`${customClass} flex items-center justify-center`} style={{
       width: `${size}px`,
       height: `${size}px`,
       backgroundColor: 'rgba(9, 9, 11, 0.85)',
@@ -174,7 +171,7 @@ const getIcon = (type: string, isBot: boolean): L.DivIcon => {
       bot: createIcon(Bot, TACTICAL_COLORS.bot, 22),
       kill: createIcon(Crosshair, TACTICAL_COLORS.kill, 26),
       death: createIcon(Skull, TACTICAL_COLORS.death, 26),
-      storm: createIcon(CloudLightning, TACTICAL_COLORS.storm, 26),
+      storm: createIcon(CloudLightning, TACTICAL_COLORS.storm, 28, 'storm-beacon'),
       loot: createIcon(Box, TACTICAL_COLORS.loot, 20),
     };
   }
@@ -200,9 +197,22 @@ const formatDuration = (milliseconds: number) => {
   return `${minutes}:${seconds}`;
 };
 
-function catmullRomSpline(points: [number, number][], segments = 10): [number, number][] {
-  if (points.length < 3) return points;
+/**
+ * Catmull-Rom Spline Interpolation
+ * Level Design Rationale: Raw coordinate telemetry consists of discrete, periodic snapshots that appear as rigid,
+ * jagged straight lines when connected linearly. By applying Catmull-Rom cubic spline interpolation, we generate
+ * smooth, continuously curving trajectories that accurately mirror authentic human character navigation, turning
+ * radiuses, and traversal behavior across complex level geometry.
+ *
+ * @param points - Array of coordinate pairs [lat, lng] in Leaflet CRS.Simple minimap projection.
+ * @param segments - Interpolation sub-step density per waypoint segment (default: 8 for optimal performance/fidelity balance).
+ */
+function catmullRomSpline(points: [number, number][], segments = 8): [number, number][] {
+  if (points.length < 2) return points;
+  if (points.length === 2) return points; // Simple linear connection is sufficient for brief two-point vectors
+
   const result: [number, number][] = [];
+  // Duplicate boundary endpoints to establish consistent tangents at trajectory start and termination
   const p = [points[0], ...points, points[points.length - 1]];
 
   for (let i = 1; i < p.length - 2; i++) {
@@ -371,8 +381,37 @@ function App() {
     };
   }, [isPlaying, playbackSpeed, timeExtents]);
 
+  /**
+   * Reference-Preserving Playback Optimization:
+   * During high-resolution playback (60fps requestAnimationFrame), currentTime ticks forward by milliseconds per frame.
+   * Executing `.filter()` natively generates a brand new array reference on every frame, forcing computationally expensive
+   * re-evaluations of Catmull-Rom splines, SVG DOM layers, and engagement heatmaps even when no new events transpired.
+   * By identifying the cutoff index in the chronologically sorted matchData and preserving exact reference equality
+   * whenever event count remains identical, downstream memoized hooks drop to 0ms CPU load during idle visual frames.
+   */
+  const lastElapsedRef = useRef<{ matchData: TelemetryEvent[]; count: number; result: TelemetryEvent[] }>({
+    matchData: [],
+    count: 0,
+    result: [],
+  });
+
   const elapsedData = useMemo(() => {
-    return matchData.filter((event) => eventTimestamp(event) <= currentTime);
+    let count = 0;
+    for (let i = 0; i < matchData.length; i++) {
+      if (eventTimestamp(matchData[i]) <= currentTime) {
+        count++;
+      } else {
+        break; // Stop immediately once events surpass currentTime as matchData is strictly chronologically ordered
+      }
+    }
+
+    if (lastElapsedRef.current.matchData === matchData && lastElapsedRef.current.count === count) {
+      return lastElapsedRef.current.result;
+    }
+
+    const result = matchData.slice(0, count);
+    lastElapsedRef.current = { matchData, count, result };
+    return result;
   }, [currentTime, matchData]);
 
   const visibleEvents = useMemo(() => {
@@ -398,6 +437,10 @@ function App() {
     });
   }, [elapsedData, filters.bots, heatmapMode]);
 
+  /**
+   * Spatial Trajectory Mapping & Curve Interpolation
+   * Aggregates sequential location coordinates per combatant and routes them through Catmull-Rom smoothing.
+   */
   const playerPaths = useMemo(() => {
     if (!filters.positions) return [];
 
@@ -426,6 +469,11 @@ function App() {
     ] as const);
   }, [elapsedData, filters.bots, filters.positions]);
 
+  /**
+   * Spatio-Temporal Gunfight Proximity Heuristics
+   * Level Design Use Case: Highlights active engagements and combat sightlines across map geometry.
+   * Pairs kill and death events occurring within realistic engagement distance (< 90px grid units) and within a 4s time window.
+   */
   const combatLinks = useMemo(() => {
     const recentCombat = elapsedData.filter(e => {
       if (!filters.kills && isKillEvent(e)) return false;
@@ -519,11 +567,11 @@ function App() {
               <Radar size={19} />
             </div>
             <h1 className="font-['Outfit'] text-xl font-bold tracking-tight text-white">
-              LILA <span className="text-cyan-300">BLACK OPS</span>
+              LILA <span className="text-cyan-300">BLACK</span>
             </h1>
           </div>
           <p className="ml-12 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/42">
-            Player Journey Visualizer
+            Level Design &amp; Spatial Telemetry Studio
           </p>
         </div>
 
@@ -591,7 +639,7 @@ function App() {
           </div>
 
           <div className="space-y-3">
-            <PanelTitle icon={<Layers size={14} />} label="Layers" />
+            <PanelTitle icon={<Layers size={14} />} label="Spatial Layers" />
             <div className="space-y-2">
               <FilterToggle
                 label="Kills"
@@ -606,19 +654,19 @@ function App() {
                 onClick={() => toggleFilter('deaths')}
               />
               <FilterToggle
-                label="Loot"
+                label="Loot drops"
                 icon={<Box size={14} className="text-amber-300" />}
                 active={filters.loot}
                 onClick={() => toggleFilter('loot')}
               />
               <FilterToggle
-                label="10s trails"
+                label="10s movement trails"
                 icon={<Activity size={14} className="text-sky-300" />}
                 active={filters.positions}
                 onClick={() => toggleFilter('positions')}
               />
               <FilterToggle
-                label="Bots"
+                label="Bot entities"
                 icon={<Users size={14} className="text-white/70" />}
                 active={filters.bots}
                 onClick={() => toggleFilter('bots')}
@@ -627,7 +675,7 @@ function App() {
           </div>
 
           <div className="space-y-3">
-            <PanelTitle icon={<Flame size={14} />} label="Heatmap" />
+            <PanelTitle icon={<Flame size={14} />} label="Engagement Heatmap" />
             <div className="grid grid-cols-3 gap-2">
               {(['traffic', 'kills', 'deaths'] as const).map((mode) => (
                 <button
@@ -695,11 +743,11 @@ function App() {
                 style={{ opacity, transform: `translateX(${(1 - opacity) * 10}px)` }}
               >
                 <span className={`font-mono text-[11px] font-bold ${link.e1.is_bot ? 'text-amber-400' : 'text-cyan-400'}`}>
-                  {link.e1.user_id.slice(0, 10)}
+                  {link.e1.user_id}
                 </span>
                 <Crosshair size={13} className="text-red-500 mx-0.5" />
                 <span className={`font-mono text-[11px] font-bold ${link.e2.is_bot ? 'text-amber-400' : 'text-cyan-400'}`}>
-                  {link.e2.user_id.slice(0, 10)}
+                  {link.e2.user_id}
                 </span>
               </div>
             );
@@ -791,21 +839,21 @@ function App() {
                           
             let hoverText = '';
             if (isLootEvent(event)) {
-              hoverText = `${event.user_id.slice(0, 8)} looted`;
+              hoverText = `${event.user_id} looted item`;
             } else if (isKillEvent(event) || isDeathEvent(event)) {
               if (event.event === 'KilledByStorm') {
-                hoverText = `${event.user_id.slice(0, 8)} died to Storm`;
+                hoverText = `${event.user_id} died to Death Storm`;
               } else {
                 const fight = combatLinks.find(link => link.e1.user_id === event.user_id || link.e2.user_id === event.user_id);
                 if (fight) {
                   const other = fight.e1.user_id === event.user_id ? fight.e2.user_id : fight.e1.user_id;
-                  hoverText = `Fight btw ${event.user_id.slice(0, 8)} & ${other.slice(0, 8)}`;
+                  hoverText = `Firefight: ${event.user_id} vs ${other}`;
                 } else {
-                  hoverText = `${event.user_id.slice(0, 8)} ${isKillEvent(event) ? 'got a kill' : 'was killed'}`;
+                  hoverText = `${event.user_id} ${isKillEvent(event) ? 'scored a kill' : 'was eliminated'}`;
                 }
               }
             } else {
-              hoverText = `${event.user_id.slice(0, 8)} moving`;
+              hoverText = `${event.user_id} moving`;
             }
 
             return (
@@ -830,9 +878,10 @@ function App() {
                       ) : null}
                     </div>
                     <div className="space-y-1 text-xs text-white/62">
-                      <Row label="User" value={`${event.user_id.slice(0, 12)}...`} />
+                      <Row label="Entity" value={event.user_id} />
                       <Row label="Clock" value={formatDuration(eventTimestamp(event) - timeExtents.min)} />
-                      <Row label="World" value={`${Math.round(event.x)}, ${Math.round(event.z)}`} />
+                      <Row label="Grid (X,Y)" value={`${Math.round(event.pixel_x)}, ${Math.round(event.pixel_y)}`} />
+                      <Row label="World (X,Z)" value={`${Math.round(event.x)}, ${Math.round(event.z)}`} />
                     </div>
                   </div>
                 </Popup>
@@ -874,7 +923,7 @@ function App() {
                   updateTime(event.clientX);
                   
                   const onMove = (e: PointerEvent) => updateTime(e.clientX);
-                  const onUp = (e: PointerEvent) => {
+                  const onUp = () => {
                     target.releasePointerCapture(event.pointerId);
                     target.removeEventListener('pointermove', onMove);
                     target.removeEventListener('pointerup', onUp);

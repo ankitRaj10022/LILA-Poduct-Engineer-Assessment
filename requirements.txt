@@ -1,2 +1,7 @@
 pandas>=2.0.0
 pyarrow>=14.0.0
+
+
+
+
+# make it as a tool that the level-designer can upload its own raw datas to see the journey and the journey of the player in the game. The tool should be able to read the raw data, process it, and visualize the player's journey through the game levels. It should also allow for filtering and analyzing specific events or actions taken by the player. And same for the live data captureing through the live gmaeplays and provide real-time insights into the player's behavior and performance. The tool should be user-friendly, with an intuitive interface that allows level designers to easily upload their data, customize visualizations, and generate reports. Additionally, it should support exporting the processed data and visualizations for further analysis or sharing with other team members.  add these feature to the top right corner of the tool's interface, providing quick access to the upload, filter, and export functionalities. The tool should also include a dashboard that displays key metrics and trends in the player's journey, allowing level designers to quickly identify areas for improvement or optimization in the game levels.
