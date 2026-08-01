@@ -10,18 +10,18 @@ The **LILA BLACK Telemetry & Analytics Studio** is an enterprise-grade, static s
 
 ```mermaid
 flowchart LR
-    subgraph Data Ingestion
-        PQ[Parquet Match Logs] --> PY[process_subset.py]
-        SYN[Synthetic Engine] --> JS[generate_realistic_data.js]
-        PY --> JSON[public/data.json]
+    subgraph Ingestion [Data Ingestion]
+        PQ["Parquet Match Logs"] --> PY["process_subset.py"]
+        SYN["Synthetic Engine"] --> JS["generate_realistic_data.js"]
+        PY --> JSON["public/data.json"]
         JS --> JSON
     end
 
-    subgraph Studio Workspace (React + Vite)
-        JSON --> FETCH[Browser Telemetry Loader]
-        FETCH --> NORM[Entity Normalizer<br/>50 Player/Bot Cap]
-        NORM --> MAP[Leaflet Canvas<br/>CRS.Simple Overlay]
-        NORM --> DASH[Executive Analytics<br/>Chokepoint & Lethality Engine]
+    subgraph Studio [Studio Workspace - React and Vite]
+        JSON --> FETCH["Browser Telemetry Loader"]
+        FETCH --> NORM["Entity Normalizer (50-Entity Cap)"]
+        NORM --> MAP["Leaflet Canvas (CRS.Simple Overlay)"]
+        NORM --> DASH["Executive Analytics & Chokepoints"]
     end
 ```
 
