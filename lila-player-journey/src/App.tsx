@@ -24,32 +24,9 @@ import {
   Zap,
 } from 'lucide-react';
 
-type MapId = 'AmbroseValley' | 'GrandRift' | 'Lockdown';
-type EventType =
-  | 'Kill'
-  | 'BotKill'
-  | 'Killed'
-  | 'BotKilled'
-  | 'KilledByStorm'
-  | 'Loot'
-  | 'Position'
-  | 'BotPosition';
-type FilterKey = 'kills' | 'deaths' | 'loot' | 'positions' | 'bots';
-type HeatmapMode = 'traffic' | 'kills' | 'deaths';
-
-type TelemetryEvent = {
-  user_id: string;
-  match_id: string;
-  map_id: MapId;
-  x: number;
-  y: number;
-  z: number;
-  ts: string;
-  event: EventType;
-  is_bot: boolean;
-  pixel_x: number;
-  pixel_y: number;
-};
+import type { MapId, EventType, FilterKey, HeatmapMode, TelemetryEvent } from './types';
+import { TopBar } from './components/TopBar';
+import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 
 type MapConfig = {
   label: string;
@@ -182,10 +159,6 @@ const getIcon = (type: string, isBot: boolean): L.DivIcon => {
   return isBot ? ICONS.bot : ICONS.player;
 };
 
-const formatClock = (timestamp: number) => {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return '00:00:00';
-  return new Date(timestamp).toISOString().slice(11, 19);
-};
 
 const formatDuration = (milliseconds: number) => {
   if (!Number.isFinite(milliseconds) || milliseconds <= 0) return '00:00';
@@ -247,6 +220,8 @@ function App() {
     positions: true,
     bots: true,
   });
+
+  const [isDashboardOpen, setIsDashboardOpen] = useState(false);
 
   const animationFrameRef = useRef<number | null>(null);
 
@@ -732,7 +707,9 @@ function App() {
           <HudMetric label="Heat pts" value={heatmapEvents.length} tone="text-orange-200" />
         </div>
 
-        <div className="pointer-events-none absolute right-6 top-6 z-1000 flex flex-col items-end gap-2">
+        <TopBar onOpenDashboard={() => setIsDashboardOpen(true)} />
+
+        <div className="pointer-events-none absolute right-6 top-20 z-1000 flex flex-col items-end gap-2">
           {combatLinks.slice(0, 5).map(link => {
             const opacity = Math.max(0, 1 - link.age / 4000);
             if (opacity <= 0) return null;
@@ -903,7 +880,7 @@ function App() {
 
             <div className="min-w-0 flex-1">
               <div className="mb-2 flex justify-between px-1 font-mono text-xs text-white/48">
-                <span>{formatClock(timeExtents.min)}</span>
+                <span>00:00</span>
                 <span className="font-bold text-cyan-300">{formatDuration(currentTime - timeExtents.min)}</span>
                 <span>{formatDuration(timeExtents.duration)}</span>
               </div>
@@ -958,6 +935,14 @@ function App() {
             </div>
           </div>
         </div>
+
+        <AnalyticsDashboard
+          isOpen={isDashboardOpen}
+          onClose={() => setIsDashboardOpen(false)}
+          matchData={matchData}
+          selectedMap={selectedMap}
+          selectedMatch={selectedMatch}
+        />
       </main>
     </div>
   );
