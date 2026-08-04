@@ -1,4 +1,4 @@
-# LILA BLACK — Level Design Telemetry & Analytics Studio
+# Player-Journey-Visualization
 
 An enterprise-grade gameplay telemetry visualization and layout evaluation studio built specifically for **LILA BLACK** level designers, art directors, and production evaluators. 
 
